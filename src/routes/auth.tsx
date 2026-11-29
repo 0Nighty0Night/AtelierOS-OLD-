@@ -1,14 +1,13 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Loader2, ArrowLeft, MailCheck } from "lucide-react";
-import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable/index";
+import { translateAuthError } from "@/lib/auth-errors";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -35,9 +34,10 @@ function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [confirmSent, setConfirmSent] = useState(false);
 
+  // Already signed in (fresh tab, return from OAuth, restored session): skip the form.
   useEffect(() => {
-    void supabase.auth.getUser().then(({ data }) => {
-      if (data.user) void navigate({ to: "/profil", replace: true });
+    void supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.user) void navigate({ to: "/profil", replace: true });
     });
   }, [navigate]);
 
@@ -51,7 +51,7 @@ function AuthPage() {
         const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
           redirectTo: `${window.location.origin}/reset-password`,
         });
-        if (error) { toast.error(error.message); return; }
+        if (error) { toast.error(translateAuthError(error.message)); return; }
         toast.success("Wysłaliśmy link do zresetowania hasła.");
         setMode("signin");
         return;
@@ -62,11 +62,11 @@ function AuthPage() {
           email: trimmedEmail,
           password,
           options: {
-            emailRedirectTo: window.location.origin,
+            emailRedirectTo: `${window.location.origin}/auth`,
             data: displayName.trim() ? { full_name: displayName.trim() } : {},
           },
         });
-        if (error) { toast.error(error.message); return; }
+        if (error) { toast.error(translateAuthError(error.message)); return; }
         if (data.session) {
           toast.success("Konto utworzone.");
           void navigate({ to: "/profil", replace: true });
@@ -76,7 +76,7 @@ function AuthPage() {
         return;
       }
       const { error } = await supabase.auth.signInWithPassword({ email: trimmedEmail, password });
-      if (error) { toast.error(error.message); return; }
+      if (error) { toast.error(translateAuthError(error.message)); return; }
       toast.success("Zalogowano.");
       void navigate({ to: "/", replace: true });
     } finally {
@@ -84,13 +84,19 @@ function AuthPage() {
     }
   }
 
-  async function handleOAuth(provider: "google" | "lovable") {
+  async function handleGoogle() {
     setBusy(true);
     try {
-      const result = await lovable.auth.signInWithOAuth(provider, { redirect_uri: window.location.origin });
-      if (result.error) { toast.error(result.error.message || "Nie udało się zalogować."); return; }
-      if (result.redirected) return;
-      void navigate({ to: "/", replace: true });
+      // Native Supabase OAuth: no Lovable wrapper, so this keeps working after self-hosting.
+      // The browser navigates away; the session is picked up from the URL hash on return.
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/`,
+          queryParams: { prompt: "select_account" },
+        },
+      });
+      if (error) toast.error(translateAuthError(error.message));
     } finally {
       setBusy(false);
     }
@@ -131,7 +137,7 @@ function AuthPage() {
                     type="button"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => void handleOAuth("google")}
+                    onClick={() => void handleGoogle()}
                     className="w-full justify-center gap-2.5 border-[#8E918F] bg-[#131314] text-[#E3E3E3] hover:bg-[#1e1f20] hover:text-[#E3E3E3]"
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0" aria-hidden="true">
@@ -141,16 +147,6 @@ function AuthPage() {
                       <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
                     </svg>
                     Kontynuuj z Google
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void handleOAuth("lovable")}
-                    className="w-full justify-center gap-2.5"
-                  >
-                    <LovableMark className="h-[18px] w-[18px]" />
-                    Kontynuuj z Lovable
                   </Button>
                   <div className="my-2 flex items-center gap-2 text-[10px] uppercase text-muted-foreground">
                     <span className="h-px flex-1 bg-border" />lub e-mail<span className="h-px flex-1 bg-border" />
@@ -162,7 +158,7 @@ function AuthPage() {
                 {mode === "signup" && (
                   <div className="space-y-1">
                     <Label htmlFor="displayName">Nick / nazwa artysty</Label>
-                    <Input id="displayName" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="np. KuroiSketch" maxLength={60} />
+                    <Input id="displayName" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="np. KuroiSketch" maxLength={60} autoComplete="nickname" />
                   </div>
                 )}
                 <div className="space-y-1">

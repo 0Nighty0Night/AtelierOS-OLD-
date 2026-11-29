@@ -65,10 +65,8 @@ function ProfilePage() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!hasGeminiKey && !geminiKey.trim()) {
-      toast.error("Klucz Gemini API jest obowiązkowy do korzystania z Mentora.");
-      return;
-    }
+    // The Gemini key is only required to talk to the Mentor, not to save a profile.
+    // Users can fill in their nickname and bio first and add the key later.
     setSaving(true);
     try {
       const res = await saveProfile({
@@ -151,7 +149,7 @@ function ProfilePage() {
             <p className="text-xs text-muted-foreground">{email}</p>
 
             <div className="mt-5 flex items-center gap-4">
-              <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border border-border bg-muted flex items-center justify-center">
+              <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted">
                 {avatarUrl ? <img src={avatarUrl} alt="Awatar" className="h-full w-full object-cover" /> : <User size={28} className="text-muted-foreground" />}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -187,22 +185,23 @@ function ProfilePage() {
           </section>
 
           <section className="rounded-lg border border-border bg-card p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 text-sm font-semibold uppercase"><KeyRound size={16} className="text-accent" /> Klucz Gemini API (wymagany)</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="inline-flex items-center gap-2 text-sm font-semibold uppercase"><KeyRound size={16} className="text-accent" /> Klucz Gemini API</h2>
               {hasGeminiKey ? (
                 <span className="inline-flex items-center gap-1 text-xs text-chart-3"><CheckCircle2 size={14} /> Zapisany {keyHint}</span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-xs text-destructive"><AlertTriangle size={14} /> Brak klucza</span>
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><AlertTriangle size={14} /> Nie dodano</span>
               )}
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              Mentor AI przetwarza zapytania wyłącznie na Twoim własnym kluczu z Google AI Studio. Klucz jest przechowywany bezpiecznie na serwerze i nigdy nie jest widoczny dla innych użytkowników.
+              Mentor AI korzysta wyłącznie z Twojego własnego, darmowego klucza z Google AI Studio — nie zużywa żadnego wspólnego limitu.
+              Profil możesz zapisać bez klucza i dodać go później, gdy zechcesz zacząć rozmowy z Mentorem.
             </p>
             <div className="mt-3 space-y-2">
-              <Label htmlFor="gemini-key">{hasGeminiKey ? "Zmień klucz Gemini API" : "Wklej swój klucz Gemini API *"}</Label>
+              <Label htmlFor="gemini-key">{hasGeminiKey ? "Zmień klucz Gemini API" : "Wklej swój klucz Gemini API"}</Label>
               <Input id="gemini-key" type="password" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} placeholder={hasGeminiKey ? "Wpisz nowy klucz, aby nadpisać…" : "AIza…"} autoComplete="off" />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-xs text-accent underline">Wygeneruj klucz w Google AI Studio →</a>
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-xs text-accent underline">Wygeneruj darmowy klucz w Google AI Studio →</a>
                 {hasGeminiKey && (
                   <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void handleRemoveKey()} className="text-destructive">Usuń klucz</Button>
                 )}
