@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isLightColor } from "@/lib/atelier-theme";
 import { askAtelier } from "@/lib/atelier.functions";
 import { getProfile } from "@/lib/profile.functions";
+import { mergeStates, readUserCache, writeUserCache, toTimestamp } from "@/lib/atelier-sync";
 import { SKILLS, compressImage, initialState, load, rank, save, streak, today, type State, type Msg, THEMES, parseBackup, startSession, finishBoot, pauseSession, endDayState, type SessionStatus } from "@/lib/atelier";
 
 export const Route = createFileRoute("/")({
@@ -66,32 +67,68 @@ function Atelier() {
       const { data } = await supabase.auth.getUser();
       if (!active) return;
       if (!data.user) {
+        // Signed out: drop the in-memory state so the next person on this device
+        // never sees the previous account's drawings, tasks or conversation.
         setUserId(null);
         setProfile(null);
+        setSyncState("idle");
         cloudReadyRef.current = false;
+        setSt(initialState());
         return;
       }
       const uid = data.user.id;
       setUserId(uid);
       const [profileRes, stateRes] = await Promise.allSettled([
         getProfile(),
-        supabase.from("user_state").select("data").eq("user_id", uid).maybeSingle(),
+        supabase.from("user_state").select("data, updated_at").eq("user_id", uid).maybeSingle(),
       ]);
       if (!active) return;
+
       if (profileRes.status === "fulfilled") {
         setProfile({ displayName: profileRes.value.displayName, avatarUrl: profileRes.value.avatarUrl, hasGeminiKey: profileRes.value.hasGeminiKey });
-      }
-      if (stateRes.status === "fulfilled" && stateRes.value.data?.data) {
-        try {
-          const remote = parseBackup(stateRes.value.data.data);
-          setSt(remote);
-          setSyncState("synced");
-        } catch { /* ignore malformed remote state */ }
       } else {
-        const local = load();
-        await supabase.from("user_state").upsert({ user_id: uid, data: local as unknown as Record<string, never>, updated_at: new Date().toISOString() });
-        if (active) setSyncState("synced");
+        setProfile(null);
       }
+
+      const cached = readUserCache(uid);
+
+      if (stateRes.status !== "fulfilled" || stateRes.value.error) {
+        // Network hiccup: keep working from the local cache and never push anything,
+        // otherwise an empty state could wipe real cloud data.
+        if (cached) setSt(cached.state);
+        setSyncState("idle");
+        return;
+      }
+
+      let remote: State | null = null;
+      let remoteAt = 0;
+      const row = stateRes.value.data;
+      if (row?.data) {
+        try {
+          remote = parseBackup(row.data);
+          remoteAt = toTimestamp(row.updated_at);
+        } catch {
+          remote = null;
+        }
+      }
+
+      const merged = mergeStates(cached?.state ?? null, cached?.updatedAt ?? 0, remote, remoteAt);
+
+      if (!merged) {
+        // Brand new account and no local copy: seed the cloud from this device.
+        const seed = load();
+        setSt(seed);
+        await supabase.from("user_state").upsert({ user_id: uid, data: seed as unknown as Record<string, never>, updated_at: new Date().toISOString() });
+      } else {
+        setSt(merged.state);
+        if (merged.source === "local") {
+          // This device holds newer edits (e.g. made offline): push them up.
+          await supabase.from("user_state").upsert({ user_id: uid, data: merged.state as unknown as Record<string, never>, updated_at: new Date().toISOString() });
+        }
+      }
+
+      if (!active) return;
+      setSyncState("synced");
       cloudReadyRef.current = true;
     }
     void hydrateCloud();
@@ -104,9 +141,12 @@ function Atelier() {
   useEffect(() => {
     if (!st || !userId || !cloudReadyRef.current) return;
     setSyncState("saving");
+    const snapshot = st;
+    const now = Date.now();
+    writeUserCache(userId, snapshot, now);
     const timer = window.setTimeout(() => {
       void supabase.from("user_state")
-        .upsert({ user_id: userId, data: st as unknown as Record<string, never>, updated_at: new Date().toISOString() })
+        .upsert({ user_id: userId, data: snapshot as unknown as Record<string, never>, updated_at: new Date(now).toISOString() })
         .then(({ error }) => { if (!error) setSyncState("synced"); });
     }, 700);
     return () => window.clearTimeout(timer);
@@ -212,7 +252,7 @@ function Atelier() {
         <main className="mx-auto max-w-2xl px-4">
           {err && <div className="mb-3 rounded border border-destructive/60 bg-destructive/10 p-3 text-sm flex justify-between gap-2"><span>{err}</span><Button variant="unstyled" onClick={() => setErr(null)}><X size={16} /></Button></div>}
           {tab === "panel" && <Panel st={st} setSt={setSt} avg={avg} streakN={s} busy={busy} ask={ask} goMentor={() => setTab("mentor")} />}
-          {tab === "mentor" && <Mentor st={st} busy={busy} ask={ask} onStart={startDay} onPause={pauseDay} onEnd={endDay} signedIn={Boolean(userId)} hasGeminiKey={Boolean(profile?.hasGeminiKey)} />}
+          {tab === "mentor" && <Mentor st={st} busy={busy} ask={ask} onStart={startDay} onPause={pauseDay} onEnd={endDay} signedIn={Boolean(userId)} hasGeminiKey={profile?.hasGeminiKey !== false} />}
           {tab === "galeria" && <Gallery st={st} />}
           {tab === "ustawienia" && <SettingsView st={st} setSt={setSt} signedIn={Boolean(userId)} hasGeminiKey={Boolean(profile?.hasGeminiKey)} />}
         </main>
